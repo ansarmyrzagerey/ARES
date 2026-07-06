@@ -1,0 +1,65 @@
+\section{Self-Healing Test Framework}
+\label{sec:healing}
+
+The framework wraps Selenium's \texttt{find\_element} in a try-catch. On \texttt{NoSuchElementException}, it runs: (1)~DOM stability wait, (2)~page capture, (3)~heuristic scoring of candidates, (4)~LLM repair, (5)~fallback to top heuristic if LLM fails, (6)~log to \path{heal_log.jsonl}. This section focuses on the mechanism and the heuristic design.
+
+\subsection{Mechanism (per specification)}
+
+\begin{enumerate}[leftmargin=*]
+\item \textbf{Detection.} \texttt{HealingWebDriver.find\_element} catches \texttt{NoSuchElementException}. \texttt{find\_elements} is not healed so that absence checks (e.g.\ overlay gone) remain correct.
+\item \textbf{Context extraction.} \texttt{DomSnapshotter} captures \texttt{driver.page\_source}, truncates to 25\,k characters for the LLM, and computes a SHA256 hash for the heal log.
+\item \textbf{Shadow DOM listener.} Before capture, a \texttt{MutationObserver} is injected; the framework waits up to 0.5\,s for DOM stability to reduce races with dynamic content.
+\item \textbf{Heuristic scoring.} The captured HTML is parsed; interactive elements (button, input, a, etc.) are scored against ``historical metadata'' (location, color, parent tag) and selector overlap. Top-N candidates and their suggested selectors are passed to the LLM.
+\item \textbf{LLM repair.} Old selector, action intent, and candidate snippets are sent to OpenAI (\texttt{gpt-4o-mini}). The system prompt forces JSON \texttt{\{"type":"css"|"xpath","selector":"..."\}} and forbids inventing tags or attributes. The returned selector is validated by running \texttt{driver.find\_element(by, selector)}; if it matches no element, the LLM result is discarded.
+\item \textbf{Fallback.} If the LLM fails or returns an invalid selector, the framework tries the top heuristic selector in order until one matches.
+\item \textbf{Logging.} Each successful heal is written to \path{tests/artifacts/heal_log.jsonl} with \texttt{oldSelector}, \texttt{newSelector}, \texttt{domHash}, \texttt{testCaseId}, and \texttt{timestamp}.
+\end{enumerate}
+
+\subsection{Heuristic scoring}
+\label{sec:heuristic-detail}
+
+The specification requires comparing candidates to the ``Historical Metadata'' of the target element, with \textbf{location}, \textbf{color}, and \textbf{parent tag} as examples. We do not have a stored historical snapshot; we use the current DOM and the failed selector. The heuristic therefore scores each candidate using only:
+
+\begin{itemize}[noitemsep]
+\item Structural overlap with the old selector (id/class),
+\item Document \textbf{location} (position in the parsed element list),
+\item \textbf{Parent tag} (e.g.\ \texttt{form} vs \texttt{div}),
+\item \textbf{Color} (inline \texttt{style}: \texttt{background}, \texttt{color}).
+\end{itemize}
+
+\paragraph{Parsing.} The HTML is parsed with a custom \texttt{HTMLParser} that collects elements with tags \texttt{button}, \texttt{input}, \texttt{a}, \texttt{div}, \texttt{span}, \texttt{form}. For each element we record: tag, attributes (id, class, name, type, role, aria-label, style), \emph{document index} (order of appearance), and \emph{parent tag} (from a tag stack).
+
+\paragraph{Scoring formula.} Each candidate receives a score in $[0, 1]$. The components are additive:
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.5}
+\begin{tabular}{@{}ll@{\hspace{1.8em}}p{5.2cm}@{}}
+\toprule
+\textbf{Component} & \textbf{Weight} & \textbf{Description} \\
+\midrule
+Selector overlap & +0.4 (id), +0.2 (class) & Id or class from old selector matches element (substring or equality). \\
+Location & +0.1 & Normalized index $i/N$ in $[0.1, 0.95]$ (main content region). \\
+Parent tag & +0.2, +0.05 & \texttt{form} gets +0.2; \texttt{div}/\texttt{section} get +0.05. \\
+Color & +0.1 & Inline \texttt{style} contains \texttt{background} or \texttt{color}. \\
+Stable attributes & +0.2, +0.1 & Element has id (+0.2); or \texttt{role}/\texttt{aria-label} (+0.1). \\
+\bottomrule
+\end{tabular}
+\caption{Heuristic score components (location, color, parent tag, plus structural overlap).}
+\label{tab:heuristic}
+\end{table}
+
+\noindent Candidates with score $> 0$ are sorted by score descending; the top $N=5$ are kept. Their HTML snippets and suggested CSS selectors (e.g.\ \texttt{\#id}, \texttt{button[type="submit"]}) are sent to the LLM. The LLM is not required to pick a heuristic candidate; it can return any valid selector that matches the DOM. Validation is solely that the selector matches at least one element.
+
+\paragraph{Design decisions.}
+\begin{itemize}[noitemsep]
+\item \textbf{No keyword/role lists:} The spec does not ask for inferring ``submit button'' or ``identifier input'' from free text; it asks for location, color, parent tag. We avoid hard-coded control names and rely on the LLM plus structural overlap.
+\item \textbf{Location as document index:} We use the order of elements in the parsed HTML as a proxy for location. A small bonus for being in the middle band avoids over-preferring the very first or last element.
+\item \textbf{Color from inline style only:} Computed styles would require a browser API; we only parse the \texttt{style} attribute so the heuristic stays stateless and fast.
+\end{itemize}
+
+\subsection{Integration}
+
+The driver fixture (\path{tests/conftest.py}) wraps the WebDriver with \texttt{HealingWebDriver}. In normal (non-test) runs, the Django settings require \texttt{OPENAI\_API\_KEY}, and selector repair uses the LLM with heuristic fallback as described above. Under pytest, the project can run without a key; when the key is absent, the healing-specific test cases (TC-1, TC-2 variant, TC-3) are marked \texttt{skip}.
+
+For TC-2 (popup obscuring Google login), the tests themselves implement the ``close popup first, then proceed'' policy: they catch \texttt{ElementClickInterceptedException} when clicking the Google button, locate and click the overlay's close button (by a known ID or by a robust selector such as \texttt{button[aria-label="Close popup"]}), then retry the Google click. One variant breaks the close button's ID so that selector repair (when the key is set) must find it and is recorded in the heal log.

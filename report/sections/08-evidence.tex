@@ -1,0 +1,54 @@
+\section{Evidence and Artifacts}
+\label{sec:evidence}
+
+\subsection{Heal log}
+
+Each repair is appended to \path{tests/artifacts/heal_log.jsonl} as one JSON line. Fields: \texttt{testCaseId}, \texttt{page}, \texttt{oldSelector}, \texttt{newSelector}, \texttt{domHash}, \texttt{confidence}, \texttt{timestamp}. Table~\ref{tab:heal} shows representative entries from a real run. Developers can use this log to update test selectors or to stabilize application IDs/classes after a UI refactor.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.4}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{2.8cm}l@{}}
+\toprule
+\textbf{Test case} & \textbf{Old selector} & \textbf{New selector} & \textbf{domHash} \\
+\midrule
+\seqsplit{test\_healing\_recovers\_when\_email\_input\_id\_changed} & \seqsplit{\texttt{\#login-identifier}} & \seqsplit{\texttt{\#login-identifier\_broken}} & cd891cad \\
+\seqsplit{test\_healing\_recovers\_when\_login\_button\_id\_changed} & \seqsplit{\texttt{\#login-submit-btn}} & \seqsplit{\texttt{\#login-submit-btn\_new}} & 864bcea4 \\
+test\_css\_breakage\_...\,[chrome] & \seqsplit{\texttt{.primary-btn}} & \seqsplit{\texttt{\#login-submit-btn}} & 2c161714 \\
+test\_css\_breakage\_...\,[firefox] & \seqsplit{\texttt{.primary-btn}} & \seqsplit{\texttt{\#login-submit-btn}} & 4deb5949 \\
+\seqsplit{test\_popup\_healing\_with\_broken\_close\_button\_id} & \seqsplit{\texttt{\#ares-test-popup-close-btn}} & \seqsplit{\texttt{\#popup-dismiss-v2}} & 722dc958 \\
+\bottomrule
+\end{tabularx}
+\caption{Sample heal log entries (from \texttt{tests/artifacts/heal\_log.jsonl}).}
+\label{tab:heal}
+\end{table}
+
+\subsection{Screenshots}
+
+Screenshots of the application are embedded in Section~\ref{sec:auth}: login page (Figure~\ref{fig:login}), verification view when Challenged (Figure~\ref{fig:challenged}), account-locked page (Figure~\ref{fig:locked}), dashboard after login (Figure~\ref{fig:dashboard}), sign-up page (Figure~\ref{fig:signup}), Google OAuth consent (Figure~\ref{fig:google-oauth}), Facebook OAuth consent (Figure~\ref{fig:facebook-oauth}), admin user list (Figure~\ref{fig:admin-users}), and admin state-change view (Figure~\ref{fig:admin-detail}).
+
+\subsection{Test execution}
+
+\paragraph{Run E2E tests:}
+\begin{verbatim}
+ARES_HEADLESS=1 pytest tests/cases/ -v
+\end{verbatim}
+\noindent Before running this command, the frontend and backend dev servers must be running as described in \path{tests/conftest.py}. In a full LLM-enabled run, \texttt{OPENAI\_API\_KEY} is set so that selector repair and fraud analysis can call OpenAI; in environments without a key, fraud analysis automatically falls back to the deterministic rule-based analyzer and the healing-specific cases (TC-1, TC-2 variant, TC-3) are marked \texttt{skip}. The suite includes all five test scenarios (TC-1--TC-5) plus login, signup, logout, verification, and return-to-login flows.
+
+\paragraph{Run modes and OpenAI dependency.}
+\begin{itemize}[noitemsep]
+  \item \textbf{Normal app run (manual exploration).} \texttt{OPENAI\_API\_KEY} must be present; Django enforces this at startup so that both fraud analysis and selector repair use the LLM, with rule-based fallback only if the model misbehaves.
+  \item \textbf{Automated tests without key.} When running under pytest, the settings relax the startup requirement. Fraud analysis always uses the rule-based path, and tests that depend on selector repair simply skip when \texttt{OPENAI\_API\_KEY} is unset.
+  \item \textbf{Automated tests with key.} Providing \texttt{OPENAI\_API\_KEY} enables selector repair in the healing tests (TC-1, TC-2 variant, TC-3) while fraud analysis remains rule-based for determinism.
+\end{itemize}
+
+\paragraph{Seed demo users:} To explore the application without crafting specific risk scenarios by hand, run:
+\begin{verbatim}
+cd backend
+source venv/bin/activate
+python manage.py seed_demo_data --reset-existing
+\end{verbatim}
+This creates an application-level admin (\texttt{admin@example.com}) and demo users in each state: Active (local IP), Active (external IP), Locked, Challenged, and Suspended.
+
+\paragraph{OAuth environment:} Set \texttt{ARES\_GOOGLE\_CLIENT\_ID}, \texttt{ARES\_GOOGLE\_SECRET}, \texttt{ARES\_FACEBOOK\_CLIENT\_ID}, \texttt{ARES\_FACEBOOK\_SECRET}, and \texttt{ARES\_FRONTEND\_URL} before starting the backend. The OAuth flow will redirect to the real Google/Facebook consent pages.

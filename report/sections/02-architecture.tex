@@ -1,0 +1,28 @@
+\section{System Architecture}
+\label{sec:architecture}
+
+The system comprises three main components: a React frontend, a Django backend, and a SQLite database. Figure~\ref{fig:arch} shows the high-level architecture.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  node distance=1.5cm,
+  box/.style={rectangle, draw, rounded corners, minimum width=3cm, minimum height=0.8cm},
+  arrow/.style={-Stealth, thick}
+]
+  \node[box, fill=blue!15] (front) {React Frontend (5173)};
+  \node[box, fill=green!15, below=of front] (back) {Django Backend (8000)};
+  \node[box, fill=orange!15, below=of back] (db) {SQLite Database};
+
+  \draw[arrow] (front) -- (back) node[midway, right, xshift=0.3cm] {/auth/*};
+  \draw[arrow] (back) -- (db) node[midway, right, xshift=0.3cm] {ORMs};
+\end{tikzpicture}
+\caption{High-level system architecture.}
+\label{fig:arch}
+\end{figure}
+
+The \textbf{frontend} (port 5173) is a React (Vite) single-page application serving login, signup, verification-code, account-locked, dashboard, and admin views. It communicates with the backend over HTTP REST under \path{/auth/}. LLM tools were used to assist with layout and styling iterations, but the final component structure and behavior were reviewed and adjusted by the authors.
+
+The \textbf{backend} (port 8000) is Django REST Framework. The \texttt{accounts} Django app handles the full authentication lifecycle: credential validation, context-aware risk scoring, LLM-based fraud analysis, account state machine, OAuth 2.0 for Google and Facebook, and administrator role APIs. All state transitions, risk assessments, verification codes, and audit events are persisted in SQLite via the Django ORM.
+
+The \textbf{E2E test suite} runs Selenium against the live frontend and backend. \texttt{HealingWebDriver} wraps every \texttt{find\_element} call and triggers self-healing on \texttt{NoSuchElementException}. In normal (non-test) runs, the Django settings require \texttt{OPENAI\_API\_KEY} so that both fraud analysis and selector repair can use the LLM; in automated tests, fraud analysis is forced onto the deterministic rule-based path.

@@ -1,0 +1,12 @@
+\section{Project Source Code}
+\label{sec:project-code}
+
+The full project source code (frontend, backend, and tests) is submitted alongside this report in the repository/ZIP file. Rather than inlining many pages of listings, this section briefly highlights where the most relevant implementation artifacts live:
+
+\begin{itemize}[noitemsep]
+  \item \textbf{Authentication \& risk scoring:} \\ \texttt{backend/accounts/risk.py}, \texttt{backend/accounts/views.py}, \\ \texttt{backend/accounts/models.py}
+  \item \textbf{Fraud analysis (LLM + rule-based):} \texttt{backend/accounts/fraud\_analysis.py}, prompts in \texttt{docs/prompts/}
+  \item \textbf{Self-healing framework:} \texttt{tests/framework/healing/driver.py}, \\ \texttt{heuristic\_matcher.py}, \\ \texttt{llm\_repair.py}, \texttt{dom\_snapshotter.py}, \texttt{shadow\_dom\_listener.py}
+  \item \textbf{Advanced test scenarios (TC-1--TC-5):} \texttt{tests/cases/} (e.g.\ \texttt{test\_login\_flow.py} for TC-1 healing and TC-5, \\ \texttt{test\_tc2\_popup\_overlay.py}, \texttt{test\_tc3\_cross\_browser\_css.py}, \texttt{test\_tc4\_social\_auth.py}).
+  \item \textbf{Frontend flows and views:} \texttt{frontend/src/pages/} (login, signup, dashboard, OAuth callback, admin views).
+\end{itemize}

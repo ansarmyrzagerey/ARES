@@ -1,0 +1,16 @@
+Old selector: {old_selector}
+Action intent: {action_intent}
+
+IMPORTANT:
+- If the old selector targeted a form SUBMIT button (e.g. login-submit-btn), return the button with type="submit". Do NOT return secondary buttons like "Show/Hide password" (type="button").
+- If the old selector targeted the identifier/email input (#login-identifier), return the input with name="identifier" (or the element with id containing "identifier"). Do NOT return the password field.
+- If the old selector targeted the password input (#login-password), return that input. Do NOT return the email/identifier field.
+- When the target element has an id attribute in the DOM, return #<that-id> (e.g. #login-submit-btn_v2). Do NOT use generic selectors like button[type="submit"] when a specific id exists—the heal log should show the actual new selector.
+
+DOM snippet (current page source excerpt):
+{dom_snippet}
+
+Historical metadata:
+{metadata}
+
+Return the repaired selector in the required JSON schema.

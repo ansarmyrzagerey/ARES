@@ -1,0 +1,106 @@
+\section{Test Suite and Mapping to Test Cases}
+\label{sec:test-suite}
+
+The project requires five advanced test scenarios. All five are implemented and mapped below. Excerpts show how each scenario is automated.
+
+\subsection{TC-1: Dynamic ID Recovery}
+
+The test changes an element's ID at runtime and asserts that the test still passes: healing must discover the new selector.
+
+\textbf{Implementation.} \texttt{test\_healing\_recovers\_when\_login\_button\_id\_changed} renames the submit button ID via JavaScript, then calls \texttt{find\_element} with the old ID; healing recovers and the test clicks the button and reaches the dashboard. A second test, \texttt{test\_healing\_recovers\_when\_email\_input\_id\_changed}, does the same for the identifier input.
+
+\begin{lstlisting}[caption={TC-1: Break submit button ID; healing finds \#login-submit-btn\_new.}, label=lst:tc1, language=Python]
+driver.execute_script(
+    "var el = document.getElementById('login-submit-btn');"
+    "if (el) el.id = 'login-submit-btn_new';"
+)
+driver.find_element("id", "login-submit-btn").click()
+WebDriverWait(driver, 10).until(EC.url_contains("dashboard"))
+\end{lstlisting}
+
+\subsection{TC-2: Multimodal Failure (Popup Obscures Google Login)}
+
+A dynamic popup covers the ``Login with Google'' button. The scenario requires closing the popup before the Google click can succeed.
+
+\textbf{Implementation.} \texttt{test\_tc2\_popup\_overlay.py} injects a full-screen modal overlay and a close button. The first test, \texttt{test\_popup\_overlay\_closed\_before\_google\_click}, deliberately triggers an \texttt{ElementClickInterceptedException} when clicking the Google button, then locates the dedicated close button and dismisses the popup before retrying the Google click---encoding the ``close popup first, then proceed'' policy in a deterministic way. A second test, \texttt{test\_popup\_healing\_with\_broken\_close\_button\_id}, renames the close button's \texttt{id} (\texttt{\#ares-test-popup-close-btn} $\to$ \texttt{\#popup-dismiss-v2}) and instead targets it via a more robust semantic selector (\texttt{\#ares-test-popup-overlay button[aria-label="Close popup"]}). In LLM-enabled runs, the same scenario can also be exercised via the self-healing pipeline, which is able to repair the original \texttt{\#ares-test-popup-close-btn} selector to the new one (see heal-log sample in Section~\ref{sec:evidence}).
+
+\begin{lstlisting}[caption={TC-2: After breaking the close-button ID, target it via a robust semantic selector.}, label=lst:tc2, language=Python]
+driver.execute_script(
+    "var btn = document.getElementById('ares-test-popup-close-btn');"
+    "if (btn) btn.id = 'popup-dismiss-v2';"
+)
+close_btn = driver.find_element(
+    "css selector",
+    "#ares-test-popup-overlay button[aria-label='Close popup']",
+)
+close_btn.click()
+\end{lstlisting}
+
+\subsection{TC-3: Cross-Browser Consistency and CSS Breakage}
+
+The test runs on Chrome and Firefox. It breaks the CSS class of the submit button and uses a class-based selector that no longer matches; healing must find the button by ID or structure.
+
+\textbf{Implementation.} \texttt{test\_tc3\_cross\_browser\_css.py} is parametrized with \texttt{browser} (Chrome, Firefox). It replaces the button's class with \texttt{broken-css-injected} and calls \texttt{find\_element("css selector", ".primary-btn", ...)}. Healing returns \texttt{\#login-submit-btn}. Both browsers must pass.
+
+\begin{lstlisting}[caption={TC-3: Class broken; healing uses \#login-submit-btn.}, label=lst:tc3, language=Python]
+driver.execute_script(
+    "var el = document.getElementById('login-submit-btn');"
+    "if (el) { el.className = 'broken-css-injected'; }"
+)
+driver.find_element("css selector", ".primary-btn",
+    action_intent="find the login submit button; ...").click()
+\end{lstlisting}
+
+\subsection{TC-4: Social Auth Handshake}
+
+Redirect and token capture for Google/Facebook OAuth.
+
+\textbf{Implementation.} \texttt{test\_tc4\_social\_auth.py} splits TC-4 into deterministic API-level contract tests and a lightweight browser sanity check. At the API level, \texttt{GET /auth/oauth/google/start/} and \texttt{/facebook/start/} return a JSON object containing a \texttt{redirect\_url} pointing at the provider's authorization endpoint and a freshly generated \texttt{state}; additional tests call the callback endpoints with dummy/invalid codes and verify that the backend fails in a controlled way (HTTP~400 with a clear error message, including CSRF protection via the state token). On the happy-path, the actual callback view (used by the SPA) exchanges a real code for a session and returns a response containing \texttt{token\_masked} rather than raw tokens; this behavior is exercised in manual runs and backend tests, while the API-level TC-4 tests remain deterministic. A separate Selenium test clicks ``Login with Google'' and asserts that the browser navigates away from the login page to either the provider's consent screen or the app's callback/dashboard route, without depending on brittle provider UI details.
+
+\begin{lstlisting}[caption={TC-4: Verifying the OAuth start endpoint returns a valid redirect URL with state.}, label=lst:tc4, language=Python]
+def test_google_oauth_start_returns_redirect_with_state(self):
+    session = requests.Session()
+    resp = session.get(f"{BACKEND_URL}/auth/oauth/google/start/")
+    assert resp.status_code == 200
+
+    data = resp.json()
+    assert "redirect_url" in data
+    assert "state" in data
+
+    parsed = urlparse(data["redirect_url"])
+    params = parse_qs(parsed.query)
+    assert "client_id" in params
+    assert "redirect_uri" in params
+    assert "state" in params
+\end{lstlisting}
+
+\subsection{TC-5: Rate Limiting and Brute Force}
+
+Two behaviors are verified: (1)~\textbf{Challenged} --- when risk score reaches $\geq 40$ (e.g.\ after four failed attempts from the same IP), the next login attempt triggers fraud analysis; if the decision is CHALLENGE, the account becomes Challenged and the user sees the \textbf{verification view} and must enter the 6-digit email code. (2)~\textbf{Locked} --- after accumulating enough failed login attempts to exceed the risk threshold of 75, the account is locked (brute-force protection); the user sees the account-locked page with a countdown. Lock is also tested via a test endpoint that creates a pre-locked user.
+
+\textbf{Implementation.} \texttt{test\_challenged\_after\_five\_failed\_attempts} submits wrong passwords until the verification UI appears (score $\geq 40$ and CHALLENGE on that attempt). \texttt{test\_account\_locked\_page\_has\_countdown\_and\_return\_link} uses a pre-locked user via the Admin API and asserts the locked page shows a countdown (MM:SS) and a return-to-login link.  The locking mechanism evaluates risk thresholds, avoiding hard-coded logic.
+
+\begin{lstlisting}[caption={TC-5: Wrong passwords until verification UI (Challenged) or locked page.}, label=lst:tc5a, language=Python]
+for i in range(5):
+    submit_el.click()
+    try:
+        WebDriverWait(driver, 5).until(
+            EC.presence_of_element_located(("id", "login-verification-code")))
+        break
+    except Exception:
+        if i < 4:
+            password_el.clear()
+            password_el.send_keys("WrongPassword")
+            submit_el = driver.find_element("id", "login-submit-btn")
+\end{lstlisting}
+
+\begin{lstlisting}[caption={TC-5: Locked page UI.}, label=lst:tc5b, language=Python]
+countdown = driver.find_element("id", "account-locked-countdown")
+assert countdown.is_displayed() and ":" in countdown.text
+link = driver.find_element("id", "account-locked-back-to-login-link")
+assert "login" in link.text.lower()
+\end{lstlisting}
+
+\subsection{Additional coverage}
+
+The suite also covers: successful login and redirect to dashboard; invalid credentials error message; full Challenged flow (enter email code, land on dashboard); Suspended user redirect to locked page; wrong verification code error; return to login from the locked page; signup via UI; and logout from the dashboard.

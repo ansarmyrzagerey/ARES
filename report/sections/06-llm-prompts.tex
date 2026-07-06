@@ -1,0 +1,55 @@
+\section{LLM Prompts}
+\label{sec:prompts}
+
+The project uses two LLM integrations: (1)~fraud analysis during login (backend), (2)~selector repair for self-healing (test framework). Both use strict output schemas so responses are parseable and non-hallucinated.
+
+\subsection{Fraud analysis}
+
+When the risk score reaches or exceeds the threshold (40), the backend calls OpenAI (\texttt{gpt-4o-mini}). The system prompt enforces a single JSON object and hard-codes how to map scores and factors to decisions:
+
+\begin{lstlisting}[caption={Fraud analysis system prompt (excerpt from \texttt{docs/prompts/fraud-analysis-system.txt}).}, label=lst:fraud-sys]
+You are a fraud analysis engine for a login attempt.
+Return ONLY JSON:
+{"decision":"ALLOW|CHALLENGE|LOCK|SUSPEND","reason":"<short>","risk_factors":["..."]}
+
+Rules (VERY IMPORTANT - follow exactly):
+- Output ONLY JSON. No extra keys, no markdown.
+- decision must be one of: ALLOW, CHALLENGE, LOCK, SUSPEND.
+- reason must be <= 200 characters and explain the main driver(s).
+- risk_factors is a list of strings such as "new_ip", "failed_attempts".
+
+Use the risk score and factors to pick the decision:
+- If risk score < 40 -> decision MUST be "ALLOW".
+- If 40 <= risk score < 75 -> normally choose "CHALLENGE".
+- If risk score >= 75 AND new_ip == true AND failed_attempts >= 3 -> decision MUST be "SUSPEND".
+- Otherwise, for risk score >= 75 prefer "LOCK" over "CHALLENGE".
+\end{lstlisting}
+
+The user prompt supplies risk score, username, new IP flag, and failed-attempt count (threshold 40 is also restated there). The LLM returns a decision; the backend validates it against the allowed set and applies the state transition. If the prompts are missing or the model misbehaves, the code falls back to the deterministic rule-based analyzer, which uses the same thresholds (40 for CHALLENGE, 75 for LOCK). In non-test deployments the Django settings require \texttt{OPENAI\_API\_KEY} so that this LLM-backed path is available; under pytest, fraud analysis is deliberately forced to the rule-based path to keep tests deterministic while preserving the same thresholds.
+
+\subsection{Selector repair}
+
+The specification requires a system prompt that forces the LLM to return a \emph{valid} XPath or CSS selector and to avoid ``hallucinating'' non-existent tags. Our prompt does the following:
+
+\begin{itemize}[noitemsep]
+\item Restricts output to a single JSON object with \texttt{type} (\texttt{css} or \texttt{xpath}) and \texttt{selector}.
+\item States that the selector must match at least one element in the provided DOM.
+\item Forbids inventing tags, ids, or attributes not present in the DOM.
+\item Instructs to prefer the element's current \texttt{id} when it exists (so the heal log shows a concrete old$\to$new mapping).
+\end{itemize}
+
+\begin{lstlisting}[caption={Selector repair system prompt (excerpt from \texttt{docs/prompts/selector-repair-system.txt}).}, label=lst:sel-sys]
+You are a DOM selector repair engine for Selenium. Your ONLY output is valid JSON.
+
+STRICT OUTPUT SCHEMA (no variations):
+{"type":"css","selector":"<selector>"} OR {"type":"xpath","selector":"<xpath>"}
+
+RULES (non-negotiable):
+1. Output ONLY the JSON object. No markdown, no explanation, no extra keys.
+2. The selector MUST match at least one element in the provided DOM.
+3. Do NOT invent tags, ids, or attributes not present in the DOM.
+4. ALWAYS prefer the element's id when it exists: return #<id>.
+5. type must be exactly "css" or "xpath".
+\end{lstlisting}
+
+The user prompt includes the old selector, action intent, and a DOM snippet (or the top heuristic snippets). It also gives brief guidance: e.g.\ if the old selector targeted a submit button, return the button with \texttt{type="submit"}; if it targeted the identifier input, do not return the password field. The framework then validates the response by running \texttt{driver.find\_element(by, selector)}; if no element matches, the result is discarded and the heuristic fallback is used.

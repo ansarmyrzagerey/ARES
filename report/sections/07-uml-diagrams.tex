@@ -1,0 +1,46 @@
+\section{UML Diagrams}
+\label{sec:uml}
+
+\subsection{Class Diagram}
+
+Figure~\ref{fig:class} shows the core domain model. \texttt{UserAccountState} holds the account state (Active, Locked, Challenged, Suspended), \texttt{failed\_attempts}, and \texttt{locked\_until}. \texttt{UserKnownIP} records IPs from successful logins. \texttt{StateChangeLog} and \texttt{RiskAssessmentLog} record state transitions and fraud decisions. \texttt{ChallengeVerificationCode} stores verification codes. \texttt{HealingWebDriver} wraps a Selenium driver and delegates to \texttt{DomSnapshotter}, \texttt{HeuristicMatcher}, \texttt{LLMSelectorRepairClient}, and \texttt{HealingRegistry}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/Class Diagram.png}
+\caption{Class diagram of backend models and healing components.}
+\label{fig:class}
+\end{figure}
+
+\subsection{Use-Case Diagram}
+
+Figure~\ref{fig:usecase} summarizes the main actors and use cases. The \textbf{User} can log in with email and password, sign up, enter the verification code (when Challenged), view the dashboard, and log out. The \textbf{System} performs risk scoring, fraud analysis, and account state management. \textbf{Admin} can resolve Challenged accounts and unlock Locked or unsuspend Suspended accounts via the Django admin.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/Use Case.png}
+\caption{Use-case diagram showing User and Admin actors interactions.}
+\label{fig:usecase}
+\end{figure}
+
+\subsection{Sequence Diagram: Login with Risk Assessment}
+
+Figure~\ref{fig:seq} illustrates the login flow when risk assessment triggers fraud analysis. The frontend sends credentials; the backend checks account state, computes risk score, and when score $\geq 40$ calls the LLM. Based on the decision, the backend applies a state transition (Challenged, Locked, or Suspended) and returns 403, or proceeds to authentication.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/Sequence Diagram.png}
+\caption{Sequence diagram: OAuth and Login flow with risk assessment interceptor and LLM fraud analysis.}
+\label{fig:seq}
+\end{figure}
+
+\subsection{State Diagram: Account States}
+
+Figure~\ref{fig:state} shows the account state machine (see Section~\ref{sec:auth-terminology} for definitions). Transitions: Active $\to$ Challenged (risk challenge; user must enter email verification code), Active $\to$ Locked (brute force or fraud LOCK), Active $\to$ Suspended (fraud SUSPEND); Challenged $\to$ Active (verification passed), Challenged $\to$ Suspended (escalate); Locked $\to$ Active (lock expiry or admin unlock), Locked $\to$ Suspended (escalate); Suspended $\to$ Active (admin unsuspend). The implementation enforces these via \texttt{ALLOWED\_TRANSITIONS}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/State Diagram.png}
+\caption{State diagram: Account state transitions (admin can unsuspend from admin portal).}
+\label{fig:state}
+\end{figure}

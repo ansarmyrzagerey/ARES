@@ -1,0 +1,8 @@
+\section{Introduction}
+\label{sec:intro}
+
+This report documents the implementation of Project 1 for CS458: an intelligent authentication system paired with a self-healing Selenium test framework. The project theme is \textit{Autonomous Self-Healing Authentication and Adaptive Security} (ARES).
+
+The system delivers two primary objectives. First, a robust authentication portal that supports email-plus-password login, context-aware risk scoring, and an LLM-based fraud analysis engine. When risk factors (e.g.\ new IP or failed attempts) exceed a threshold, the system may put the account in \textbf{Challenged} (user must enter a one-time email verification code), \textbf{Lock} it temporarily (by fraud decision at risk score $\geq 75$, with a 15-minute cooldown), or \textbf{Suspend} it until an admin reactivates it. Second, a Selenium-based test framework that wraps element lookups and, on failure, captures the DOM, sends it to an LLM for selector repair, applies the repaired selector, and logs the event. All five required advanced test scenarios are implemented and automated.
+
+The implementation uses React (Vite) for the frontend and Django REST Framework for the backend, with SQLite as the database. The self-healing framework uses Python, Selenium, and the OpenAI API for selector repair.

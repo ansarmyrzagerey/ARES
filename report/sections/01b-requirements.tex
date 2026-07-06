@@ -1,0 +1,70 @@
+\section{Scope, Requirements, and Non-Functional Properties}
+\label{sec:requirements}
+
+This section makes the project brief more explicit by stating what is in scope, what is out of scope, and which functional and non-functional requirements the implementation targets. It also clarifies the resilience criteria used when we say a test case ``survives'' a change.
+
+\subsection{Scope and boundaries}
+
+\paragraph{In scope.}
+\begin{itemize}[noitemsep]
+  \item \textbf{Web application for authentication:} Single-page React frontend and Django REST backend, using email+password and OAuth (Google/Facebook) with a four-state account machine (Active, Challenged, Locked, Suspended).
+  \item \textbf{Context-aware risk scoring and fraud decisions:} Deterministic risk scorer for password and OAuth logins, plus an LLM-guided fraud analysis engine that can recommend ALLOW, CHALLENGE, LOCK, or SUSPEND.
+  \item \textbf{Self-healing Selenium framework:} HealingWebDriver wrapper, DOM snapshotter, heuristic matcher, and LLM selector repair client, with evidence captured in \path{tests/artifacts/heal_log.jsonl}.
+  \item \textbf{Five advanced scenarios (TC-1--TC-5):} Dynamic ID, popup overlay, cross-browser CSS breakage, OAuth handshake, and brute-force/rate limiting, as specified in the brief.
+\end{itemize}
+
+\paragraph{Resilience criteria.}
+For each required test case, ``survives'' is interpreted as:
+\begin{itemize}[noitemsep]
+  \item \textbf{TC-1/TC-3 (selector breakage):} Despite intentional selector or CSS changes, the test still reaches the expected end state (dashboard) without changing test code.
+  \item \textbf{TC-2 (popup overlay):} When a popup obscures the Google login button, the automation first closes/dismisses the popup and only then proceeds with the Google click, so the intended login flow continues.
+  \item \textbf{TC-4 (OAuth handshake):} The OAuth start and callback endpoints behave correctly under both success-like and error conditions (invalid code/state), and no raw tokens are logged.
+  \item \textbf{TC-5 (rate limiting):} Excessive failed attempts transition accounts into Challenged or Locked states instead of silently allowing brute-force attacks.
+\end{itemize}
+
+\subsection{Functional requirements}
+
+The following requirements are representative and are all covered by tests and/or evidence elsewhere in the report.
+
+\paragraph{Authentication and risk.}
+\begin{itemize}[noitemsep]
+  \item \textbf{FR-AUTH-01:} The system shall support email+password login and logout, redirecting successful logins to the dashboard.
+  \item \textbf{FR-AUTH-02:} The system shall maintain four account states (Active, Challenged, Locked, Suspended) and enforce transitions as described in Section~\ref{sec:auth-terminology}.
+  \item \textbf{FR-RISK-01:} For password logins, the risk score shall be computed as in Section~\ref{sec:auth} and capped at 100; when the score is $\geq 40$ the fraud analysis module shall be invoked.
+  \item \textbf{FR-RISK-02:} For OAuth logins, the system shall compute an OAuth-specific score based on new IP and recent OAuth assessments, and pass it through the same fraud-analysis/state-machine pipeline.
+  \item \textbf{FR-CHAL-01:} On a CHALLENGE decision, the backend shall generate a 6-digit verification code, store it, and require a correct code before returning the account to Active.
+\end{itemize}
+
+\paragraph{Self-healing and test automation.}
+\begin{itemize}[noitemsep]
+  \item \textbf{FR-HEAL-01:} When \texttt{HealingWebDriver.find\_element} raises \\ \texttt{NoSuchElementException}, the framework shall capture the DOM, score candidates heuristically, optionally call the LLM for selector repair, validate the repaired selector, and log successful heals.
+  \item \textbf{FR-HEAL-02:} The heuristic matcher shall use location, parent tag, color (inline styles), and structural overlap with the original selector when ranking candidates (Section~\ref{sec:heuristic-detail}).
+  \item \textbf{FR-HEAL-03:} The framework shall \emph{not} auto-heal \texttt{find\_elements} calls so that absence checks (e.g.\ overlay gone) remain trustworthy.
+  \item \textbf{FR-OAUTH-01:} The backend shall expose \path{/auth/oauth/<provider>/start/} and \path{/auth/oauth/<provider>/callback/} and preserve CSRF protection using a state token.
+  \item \textbf{FR-OAUTH-02:} On successful OAuth callback, the backend shall respond with a masked token string \texttt{token\_masked} for evidence and must never log or persist full tokens.
+\end{itemize}
+
+\subsection{Non-functional requirements and data handling}
+
+\paragraph{Security.}
+\begin{itemize}[noitemsep]
+  \item \textbf{NFR-SEC-01:} Passwords are stored using Django's built-in password hashing and validators (minimum length, common-password checks), as configured in \texttt{AUTH\_PASSWORD\_VALIDATORS}.
+  \item \textbf{NFR-SEC-02:} OAuth access/refresh tokens are never written to logs or the database. Instead, a synthetic token is generated in the OAuth callback view purely to produce a \texttt{token\_masked} value for evidence.
+  \item \textbf{NFR-SEC-03:} CSRF protection is enabled for normal views; only explicit test-only helper endpoints are marked \texttt{@csrf\_exempt} (documented in Section~\ref{sec:auth}).
+  \item \textbf{NFR-SEC-04:} Risk and state-change logs are stored in the database for auditability and accessed only via authenticated admin APIs.
+\end{itemize}
+
+\paragraph{Privacy and retention.}
+\begin{itemize}[noitemsep]
+  \item \textbf{NFR-PRIV-01:} Risk logs and heal logs may contain pseudonymous identifiers (usernames, IP addresses, selectors, DOM hashes) but never raw credentials or OAuth tokens.
+  \item \textbf{NFR-PRIV-02:} For this course project, no automated retention or deletion jobs are implemented; logs are retained for the lifetime of the local SQLite database and JSONL files. In a production setting these would require explicit retention periods and purging policies.
+  \item \textbf{NFR-PRIV-03:} The verification code is stored only as needed for challenge resolution and is invalidated (marked used) immediately after a successful verification attempt.
+\end{itemize}
+
+\paragraph{Performance, reliability, and usability.}
+\begin{itemize}[noitemsep]
+  \item \textbf{NFR-PERF-01:} Self-healing caps DOM snippets sent to the LLM (25\,k characters) to bound latency and token usage.
+  \item \textbf{NFR-PERF-02:} The framework uses short, bounded waits for DOM stability and element visibility (typically 0.5--10\,s) rather than unbounded sleeps, to keep tests responsive.
+  \item \textbf{NFR-REL-01:} Automated tests avoid depending on real OAuth consent flows for correctness; instead, they validate start/callback contracts and error handling (Section~\ref{sec:test-suite}).
+  \item \textbf{NFR-USAB-01:} The UI provides explicit states and messages for Challenged, Locked, and Suspended accounts (Figures~\ref{fig:challenged}--\ref{fig:locked}), and includes a dedicated admin dashboard for state management.
+\end{itemize}

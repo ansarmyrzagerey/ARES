@@ -1,0 +1,9 @@
+Analyze this login attempt for fraud risk.
+
+Risk score: {score} (scale 0-100, threshold 40 triggers analysis)
+User: {username}
+Factors:
+- New IP (never seen before): {new_ip}
+- Failed login attempts (current): {failed_attempts}
+
+Return the decision (ALLOW, CHALLENGE, LOCK, or SUSPEND) and short reason in the required JSON schema.

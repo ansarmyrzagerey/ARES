@@ -1,0 +1,209 @@
+\section{Authentication System}
+\label{sec:auth}
+
+\subsection{Terminology and account states}
+\label{sec:auth-terminology}
+
+The system uses four account states. The following terms are used consistently in this report.
+
+\begin{itemize}[noitemsep]
+\item \textbf{Active} --- Normal state. The user can log in with email and password. After a successful login, \texttt{failed\_attempts} is reset and the client IP is recorded for future risk scoring.
+
+\item \textbf{Challenged} --- The account was flagged for \emph{extra verification} (e.g.\ login from a new IP or moderate risk score). The user cannot complete login until they prove access to the account's email. The backend generates a \textbf{6-digit one-time verification code}, stores it, and in development prints it to the server console (mock email). The frontend shows a \textbf{verification-only view} (code field only). \emph{Resolution:} the user submits the code via \path{POST /auth/verify-challenge/}; on success the account returns to Active and the user is logged in. An admin can also resolve the challenge from the admin portal (Challenged $\to$ Active).
+
+\item \textbf{Locked} --- The account is \emph{temporarily} blocked. Triggered when the risk score reaches or exceeds 75 (e.g., after 8 consecutive failed login attempts, or fewer if it's a new IP) and the fraud analysis returns LOCK. A \texttt{locked\_until} timestamp is set (15 minutes). The user sees the \textbf{account-locked page} with a countdown and a return-to-login link. \emph{Resolution:} when \texttt{locked\_until} has passed, the next login attempt auto-unlocks (Locked $\to$ Active). An admin can also unlock from the admin portal.
+
+\item \textbf{Suspended} --- The account is blocked due to a \emph{serious} fraud concern. Triggered when the risk score $\geq 75$ and the fraud analysis returns SUSPEND. The user sees the same account-locked page but with a message to contact support. \emph{Resolution:} only an admin can unsuspend (Suspended $\to$ Active) from the admin portal.
+\end{itemize}
+
+\noindent\textbf{Email verification code.} The 6-digit code is used \emph{only} when the account is \textbf{Challenged}. Locked and Suspended accounts do not receive a code; they must wait for cooldown or contact support/admin.
+
+\subsection{Login Flow}
+
+When a user submits email and password, the backend performs the following steps in order:
+
+\begin{enumerate}
+\item \textbf{Input validation.} The identifier must be a valid email or phone number: emails contain ``@''; phones are 7--15 digits with an optional leading ``+'' (normalized to \texttt{+<digits>}).
+\item \textbf{User lookup.} If no user exists for the email, state and risk checks are skipped and the request proceeds directly to authentication (which fails with invalid credentials).
+\item \textbf{Account state check.} If the account is \textbf{Suspended}, the backend returns 403. If \textbf{Locked}, it checks whether \texttt{locked\_until} has passed; if not, it returns 403; otherwise it auto-unlocks to Active and continues. If \textbf{Challenged}, the attempt is allowed and risk is re-assessed (see Section~\ref{sec:auth-terminology}).
+\item \textbf{Risk assessment (password logins).} Only for existing users. For email/phone+password logins the score is:
+\begin{itemize}
+\item New IP (IP never used for successful login): +35
+\item Failed attempts: +10 per attempt
+\end{itemize}
+Formula: $\texttt{score} = (\texttt{35 if new\_ip else 0}) + (\texttt{failed\_attempts} \times 10)$, capped at 100.
+\item \textbf{Fraud analysis.} When score $\geq 40$, the backend first attempts to invoke the LLM (OpenAI) and receive a decision: \texttt{ALLOW}, \texttt{CHALLENGE}, \texttt{LOCK}, or \texttt{SUSPEND}. On CHALLENGE the account becomes Challenged (user must enter the email verification code); on LOCK or SUSPEND the account becomes Locked or Suspended respectively. If the LLM prompts are missing or the model misbehaves, the code falls back to a deterministic rule-based analyzer that uses the same thresholds (40 for CHALLENGE, 75 for LOCK). In normal (non-test) runs the Django settings require \texttt{OPENAI\_API\_KEY}; in pytest runs, fraud analysis is intentionally forced to the rule-based path for determinism (Section~\ref{sec:prompts}).
+\item \textbf{Authentication.} Django \texttt{authenticate()} is called with email and password.
+\item \textbf{Success.} The client IP is added to \texttt{UserKnownIP}, \texttt{failed\_attempts} is reset, and Django \texttt{login()} establishes the session.
+\item \textbf{Failure.} \texttt{failed\_attempts} is incremented. The backend runs the risk assessment again; if the score exceeds the threshold of 75, the fraud analysis may decide to transition the account to \textbf{Locked} (brute-force protection).
+\end{enumerate}
+
+When fraud analysis returns \texttt{CHALLENGE}, the backend generates the 6-digit verification code, stores it in \texttt{ChallengeVerificationCode}, prints it to the console (mock email), and returns 403 with \texttt{account\_action: "challenged"}. The frontend shows the verification-only view. The user submits the code via \path{POST /auth/verify-challenge/}. On success, the backend marks the code used, transitions Challenged $\to$ Active, and logs the user in.
+
+\subsection{OAuth 2.0 login and scoring}
+\label{sec:auth-oauth}
+
+The system also supports Google and Facebook OAuth 2.0 using the authorization-code grant. The frontend exposes ``Login with Google/Facebook'' buttons; the React app calls \path{/auth/oauth/<provider>/start/}, which returns a provider URL including a freshly generated \texttt{state} value. The browser navigates directly to Google/Facebook; after consent the provider redirects back to the SPA's \path{/oauth/callback} route with \texttt{code} and \texttt{state}. The SPA then calls \path{POST /auth/oauth/<provider>/callback/} with \{\texttt{code}, \texttt{state}\}. The backend:
+
+\begin{enumerate}[noitemsep]
+\item Validates \texttt{state} and that the provider matches the original session.
+\item Exchanges the authorization code for tokens using the provider's token endpoint.
+\item Fetches the user's profile (email, name) from Google/Facebook.
+\item Creates or reuses the local Django user (email-based username) and records the linked provider in \texttt{UserSocialAccount}.
+\item Runs the same account-state check and risk scoring + fraud analysis pipeline as password logins.
+\item On \texttt{ALLOW}, establishes a session; on \texttt{CHALLENGE}/\texttt{LOCK}/\texttt{SUSPEND}, returns 403 with \texttt{account\_action}.
+\end{enumerate}
+
+For OAuth logins, the risk score focuses on context rather than password mistakes:
+
+\begin{itemize}[noitemsep]
+\item New IP via OAuth: +60 (\texttt{NEW\_IP\_SCORE\_OAUTH})
+\item Recent OAuth logins: the system counts how many OAuth risk assessments exist in the last 5 minutes (\texttt{recent\_oauth\_logins}) and adds $16 \times \min(\texttt{recent\_oauth\_logins}, 5)$.
+\end{itemize}
+
+Formula for OAuth logins:
+\[
+\texttt{score} =
+\begin{cases}
+60 + 16 \times n & \text{if new\_ip=True},\\
+16 \times n      & \text{if new\_ip=False},
+\end{cases}
+\]
+where $n = \min(\texttt{recent\_oauth\_logins}, 5)$, capped at 100. With this configuration:
+
+\begin{itemize}[noitemsep]
+\item A single new-IP OAuth login immediately crosses 40 and runs fraud analysis.
+\item $3$--$4$ OAuth logins from the same IP within 5 minutes produce scores in $[40, 64]$ (CHALLENGE region).
+\item $5$ or more such logins push the score beyond 75 (LOCK region).
+\end{itemize}
+
+The \emph{same} fraud-analysis module and state machine are used for both password and OAuth logins, so decisions like CHALLENGE and LOCK are surfaced through the same verification and account-locked views.
+
+\subsection{Account states}
+
+The state machine has four states: Active, Locked, Challenged, and Suspended (defined in Section~\ref{sec:auth-terminology}). Transitions are enforced by \texttt{ALLOWED\_TRANSITIONS}. When transitioning to Locked, \texttt{locked\_until} is set to 15 minutes; after that time, the next login attempt auto-unlocks to Active.
+
+\subsection{User Interface}
+
+Figure~\ref{fig:login} shows the login page. On success, the user is redirected to the dashboard. On invalid credentials, an error is shown. When the account is \textbf{Challenged}, the UI switches to the verification-only view (Figure~\ref{fig:challenged}) where the user enters the 6-digit code. When \textbf{Locked} or \textbf{Suspended}, the user is redirected to the account-locked page (Figure~\ref{fig:locked}), which shows a countdown (for Locked) and a return-to-login link.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/Login page.jpeg}
+\caption{Login page with email and password fields.}
+\label{fig:login}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/Verification code.jpeg}
+\caption{Verification view when the account is Challenged: user enters the 6-digit email code.}
+\label{fig:challenged}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/Account temporarily locked.jpeg}
+\caption{Account-locked page (shown when Locked or Suspended): countdown for Locked, return-to-login link.}
+\label{fig:locked}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/User dashboard.png}
+\caption{Dashboard after successful login.}
+\label{fig:dashboard}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/Sign Up page.jpeg}
+\caption{Sign Up page.}
+\label{fig:signup}
+\end{figure}
+
+\subsection{OAuth 2.0 sequence with risk interceptor}
+\label{sec:auth-oauth-sequence}
+
+Figures~\ref{fig:google-oauth} and \ref{fig:facebook-oauth} show the OAuth authorization screens for Google and Facebook respectively. The flow includes the risk interceptor and challenge/lock behavior as described in Section~\ref{sec:auth-oauth}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/Google redirect.png}
+\caption{Google OAuth authorization screen.}
+\label{fig:google-oauth}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/Facebook redirect.png}
+\caption{Facebook OAuth authorization screen.}
+\label{fig:facebook-oauth}
+\end{figure}
+
+\subsection{Administrator role and admin APIs}
+
+Besides normal users, the system maintains an application-level \textbf{administrator} role (separate from Django's staff/superuser flags). Administrators are modeled via \texttt{UserProfile.role} (\texttt{user} or \texttt{admin}) and can perform the following actions:
+
+\begin{itemize}[noitemsep]
+\item Log in via the same \path{/auth/login/} endpoint (email + password).
+\item List all users via \path{/auth/admin/users/} and see their current account state, known IPs, risk assessments, and state-change history (same shape as the dashboard payload).
+\item Inspect a single user's full audit trail via \path{/auth/admin/users/<id>/}.
+\item Change a user's account state using \path{/auth/admin/users/<id>/change-state/} with JSON body \texttt{\{"state": "active"|"locked"|"challenged"|"suspended", "reason": "..." \}}. This routes through the same state machine as normal transitions, so fields like \texttt{locked\_until} and \texttt{failed\_attempts} are updated consistently and transitions are logged in \texttt{StateChangeLog}.
+\end{itemize}
+
+In practice, this administrator role is used to:
+
+\begin{itemize}[noitemsep]
+\item \textbf{Unlock} accounts that were locked by brute-force protection or high-risk LOCK decisions.
+\item \textbf{Resolve challenges} (Challenged $\to$ Active) when support manually verifies a user.
+\item \textbf{Unsuspend} accounts (Suspended $\to$ Active) after reviewing high-risk cases flagged by the LLM or rule-based analyzer.
+\end{itemize}
+
+Figure~\ref{fig:admin-users} shows the admin view listing all users, and Figure~\ref{fig:admin-detail} shows the detail view where an administrator can change a user's status.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/All users in admin dashboard.jpeg}
+\caption{Admin dashboard listing all users and their states.}
+\label{fig:admin-users}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/Detailed user information for admin.jpeg}
+\caption{Detailed user information in the admin dashboard.}
+\label{fig:admin-detail}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{figures/Change account status as admin.png}
+\caption{Administrator altering a user's account state.}
+\label{fig:admin-change}
+\end{figure}
+
+Section~\ref{sec:test-suite} uses these admin APIs in the E2E tests to deterministically exercise Locked and Suspended flows using only public endpoints.
+
+\subsection{Demo users and seeding script}
+\label{sec:auth-demo-users}
+
+For reproducible demos and manual inspection of the state machine, the backend exposes a management command that seeds representative users:
+
+\begin{verbatim}
+cd backend
+source venv/bin/activate
+python manage.py seed_demo_data --reset-existing
+\end{verbatim}
+
+Running this command ensures one application-level admin (default \texttt{admin@example.com}, overridable via \texttt{--admin-username}) and creates several demo users:
+
+\begin{itemize}[noitemsep]
+  \item \textbf{\texttt{demo\_active\_local@example.com}} --- Active, with a known IP of \texttt{127.0.0.1}.
+  \item \textbf{\texttt{demo\_active\_newip@example.com}} --- Active, with a known ``external'' IP such as \texttt{203.0.113.10}.
+  \item \textbf{\texttt{demo\_locked@example.com}} --- Locked, modeling a temporarily blocked account.
+  \item \textbf{\texttt{demo\_challenged@example.com}} --- Challenged, requiring a verification code.
+  \item \textbf{\texttt{demo\_suspended@example.com}} --- Suspended, modeling a seriously fraudulent account.
+\end{itemize}
+
+These accounts let evaluators immediately see how different states appear in the UI (login form, challenged verification view, locked page, admin dashboard) without having to trigger the transitions manually.

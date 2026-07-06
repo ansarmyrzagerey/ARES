@@ -1,0 +1,10 @@
+\section{Conclusion}
+\label{sec:conclusion}
+
+The ARES project demonstrates how AI-powered tooling can be woven into both the application under test and the testing infrastructure itself.
+
+On the \textbf{authentication side}, the system implements a four-state account machine (Active, Challenged, Locked, Suspended) driven by a deterministic risk scorer and a GPT-4o-mini fraud analysis engine. Risk factors---new IP address and consecutive failed login attempts---are combined into a score that, when it crosses 40, invokes the LLM for a decision: \textsc{Allow}, \textsc{Challenge}, \textsc{Lock}, or \textsc{Suspend}. Scores at or above 75 trigger hardened actions (LOCK/SUSPEND). The same pipeline is reused for both password and OAuth (Google/Facebook) logins, and all decisions are logged with timestamps and reasons for auditing.
+
+On the \textbf{self-healing side}, the \texttt{HealingWebDriver} intercepts every broken selector, scores candidate elements by structural overlap, document location, parent tag, and inline color, then forwards the top candidates to GPT-4o-mini for repair. The repaired selector is validated against the live DOM before use, and each event is appended to \path{heal\_log.jsonl}. All five required test scenarios (TC-1 Dynamic ID, TC-2 Popup Overlay, TC-3 Cross-Browser CSS Breakage, TC-4 OAuth Handshake, TC-5 Rate Limiting) exercise this pipeline.
+
+\textbf{Regarding LLM use:} LLM tools assisted with frontend styling, layout refinements, and some boilerplate generation, but all components, flows, and prompts were reviewed and adapted by team members.

@@ -1,0 +1,93 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=2.8cm]{geometry}
+\setlength{\emergencystretch}{2em}
+\raggedbottom
+\usepackage{graphicx}
+\usepackage{listings}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{amsmath}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, calc}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{tabularx}
+\usepackage{seqsplit}
+\usepackage{enumitem}
+\usepackage{subcaption}
+
+% Typography: Libertine for body, more breathing room
+\usepackage{libertine}
+\usepackage[libertine]{newtxmath}
+\usepackage{microtype}
+\usepackage[onehalfspacing]{setspace}
+\usepackage[parfill]{parskip}
+\usepackage{titlesec}
+
+% Section styling: larger, spaced, sans-serif contrast
+\titleformat{\section}
+  {\normalfont\sffamily\Large\bfseries\color{black!85}}
+  {\thesection}{1em}{}
+\titleformat{\subsection}
+  {\normalfont\sffamily\large\bfseries\color{black!80}}
+  {\thesubsection}{1em}{}
+\titlespacing*{\section}{0pt}{2.5ex plus 1ex minus .2ex}{1.2ex plus .2ex}
+\titlespacing*{\subsection}{0pt}{2ex plus .8ex minus .2ex}{0.9ex plus .2ex}
+
+\definecolor{codegray}{rgb}{0.96,0.96,0.97}
+\lstset{
+  backgroundcolor=\color{codegray},
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  numbers=left,
+  numberstyle=\scriptsize,
+  keywordstyle=\bfseries,
+  commentstyle=\itshape,
+  tabsize=2,
+  showstringspaces=false,
+  inputencoding=utf8,
+  extendedchars=true,
+}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue,
+  urlcolor=blue,
+}
+
+\title{\sffamily\bfseries ARES Project 1\\[0.4em]
+\normalfont\large\mdseries Autonomous Self-Healing Authentication\\and Adaptive Security}
+\author{
+  Alhassan Raad Jassim Al-Badri \texttt{22201170} \\
+  Ansar Myrzagerey \texttt{22201366} \\
+  Rasul Ibrahimzade \texttt{22201022} \\[0.4em]
+  CS458 Software Verification \& Validation\\
+  2025--2026 Spring
+}
+\date{\today}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+\newpage
+
+\tableofcontents
+\newpage
+
+\input{sections/01-introduction}
+\input{sections/01b-requirements}
+\input{sections/02-architecture}
+\input{sections/03-auth-system}
+\input{sections/04-self-healing}
+\input{sections/05-test-suite}
+\input{sections/06-llm-prompts}
+\input{sections/07-uml-diagrams}
+\input{sections/08-evidence}
+\input{sections/09-project-code}
+\input{sections/09-conclusion}
+
+\end{document}
